@@ -7,6 +7,16 @@
 //! マイナーバージョン内ではフィールドの追加のみを許し、受信側は未知のフィールドを無視する。
 //! 0.x の間は互換性の規則を適用しない。
 
+mod command;
+mod disc;
+mod report;
+mod settings;
+
+pub use command::*;
+pub use disc::*;
+pub use report::*;
+pub use settings::*;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -40,6 +50,7 @@ pub struct IdempotencyKey(pub String);
 /// エージェント → サーバー。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // 受け取ってすぐ処理する。大きさは問題にならない
 pub enum AgentMessage {
     /// 接続直後に 1 回だけ送る。
     Hello(Hello),
@@ -47,16 +58,43 @@ pub enum AgentMessage {
     Heartbeat(Heartbeat),
     /// 命令の受領。
     CommandAck { command_id: CommandId },
+    /// 接続しているドライブが変わった（USB の抜き差し等）。その時点の全ドライブを送る。
+    Drives { drives: Vec<DriveReport> },
+    /// ディスクの投入。サーバーの判定を求める（接続中のみ）。
+    DiscInserted(DiscInserted),
+    /// ディスクが取り出された。
+    DiscRemoved { drive: DriveReport },
+    /// 進捗（失われてよい）。
+    Progress(Progress),
+    /// outbox からの報告。冪等キーは [`Report::key`] で決まる。
+    Report { report: Report },
 }
 
 /// サーバー → エージェント。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // 受け取ってすぐ処理する。大きさは問題にならない
 pub enum ServerMessage {
     /// `hello` を受け入れた。
     Welcome(Welcome),
     /// 報告の受領。エージェントは outbox から該当の報告を削除する。
     ReportAck { key: IdempotencyKey },
+    /// 報告を受け付けない（送り直しても結果は変わらない）。エージェントは outbox から削除し、記録を残す。
+    ReportRejected {
+        key: IdempotencyKey,
+        code: ErrorCode,
+        #[serde(default)]
+        detail: String,
+    },
+    /// リップ設定。`welcome` の直後と、設定が変わったときに送る。
+    RipSettings(RipSettings),
+    /// ディスク投入時の判定。
+    InsertDecision {
+        disc_id: Uuid,
+        decision: InsertDecision,
+    },
+    /// 命令。エージェントは `command_ack` を返す。
+    Command { id: CommandId, command: Command },
     /// サーバーが接続を閉じる理由。送った直後にサーバーは接続を閉じる。
     Disconnect { reason: DisconnectReason },
 }
@@ -138,6 +176,20 @@ pub enum DisconnectReason {
     Replaced,
     /// `hello` より前に別のメッセージが来た等、手順の誤り。
     ProtocolViolation { detail: String },
+}
+
+/// エラーコード。言語によらない識別子で、表示用の文言はクライアントが作る。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// 報告が指す Disc がない（登録前の報告等）。
+    UnknownDisc,
+    /// 報告が指す Disc・命令が、このエージェントのものでない。
+    NotOwned,
+    /// Disc は削除された（エージェントは破棄の命令を待つ）。
+    DiscDeleted,
+    /// 報告の内容が不正。
+    Invalid,
 }
 
 #[cfg(test)]
@@ -240,5 +292,148 @@ mod tests {
             .unwrap(),
             json!({"type": "disconnect", "reason": {"kind": "replaced"}})
         );
+    }
+}
+
+#[cfg(test)]
+mod m1_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn report_envelope_shape_and_key() {
+        let report = Report::TrackRipped(TrackRipped {
+            disc_id: Uuid::nil(),
+            track_number: 3,
+            rip_generation: 0,
+            ok: true,
+            crc: Some("deadbeef".into()),
+            read_error_count: 0,
+            retry_count: 0,
+            accuraterip_v1_crc: None,
+            accuraterip_v2_crc: None,
+        });
+        assert_eq!(
+            report.key().0,
+            "rip/00000000-0000-0000-0000-000000000000/3/0"
+        );
+        let msg = AgentMessage::Report { report };
+        let v = serde_json::to_value(&msg).unwrap();
+        assert_eq!(v["type"], "report");
+        assert_eq!(v["report"]["kind"], "track_ripped");
+        assert_eq!(serde_json::from_value::<AgentMessage>(v).unwrap(), msg);
+    }
+
+    #[test]
+    fn command_round_trip() {
+        let msg = ServerMessage::Command {
+            id: CommandId(Uuid::nil()),
+            command: Command::Place(Place {
+                disc_id: Uuid::nil(),
+                storage_target_id: Uuid::nil(),
+                files: vec![PlaceFile {
+                    track_number: 1,
+                    format: "flac".into(),
+                    source: "d/01.flac".into(),
+                    dest: "A/B/01 - T.flac".into(),
+                    tags: Tags::VorbisComment {
+                        fields: vec![TagField {
+                            key: "TITLE".into(),
+                            value: "T".into(),
+                        }],
+                    },
+                }],
+                disc_roots: vec![DiscRoot {
+                    dir: "A/B".into(),
+                    toc_name: "A - B.toc".into(),
+                    log_name: "A - B.log".into(),
+                    sidecar_name: "A - B.cdcantrip.json".into(),
+                }],
+                sidecar: SidecarBase {
+                    schema_version: 1,
+                    created_by: "cdcantrip 0.1.0".into(),
+                    disc_id: Uuid::nil(),
+                    mb_disc_id: None,
+                    disc: Default::default(),
+                    tracks: vec![],
+                },
+                artwork: None,
+            }),
+        };
+        let v = serde_json::to_value(&msg).unwrap();
+        assert_eq!(v["command"]["kind"], "place");
+        assert_eq!(
+            v["command"]["files"][0]["tags"]["container"],
+            "vorbis_comment"
+        );
+        assert_eq!(serde_json::from_value::<ServerMessage>(v).unwrap(), msg);
+    }
+
+    #[test]
+    fn settings_and_decision_shapes() {
+        let s = ServerMessage::RipSettings(RipSettings {
+            version: 1,
+            formats: vec![OutputFormat {
+                format: "flac".into(),
+                extension: "flac".into(),
+                encoder: EncoderParams::Flac {
+                    compression_level: 5,
+                },
+            }],
+            accuraterip_enabled: true,
+            sector_retries: 20,
+            track_attempts: 5,
+            retry_speed_reduction: true,
+            encode_concurrency: 2,
+            tag_concurrency: 1,
+            interrupted_rip_default_action: InterruptedRipAction::Prompt,
+            drive_offsets: vec![],
+        });
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["formats"][0]["encoder"]["encoder"], "flac");
+        assert_eq!(serde_json::from_value::<ServerMessage>(v).unwrap(), s);
+
+        let d = ServerMessage::InsertDecision {
+            disc_id: Uuid::nil(),
+            decision: InsertDecision::RipAsNew,
+        };
+        assert_eq!(
+            serde_json::to_value(&d).unwrap(),
+            json!({"type": "insert_decision", "disc_id": Uuid::nil(), "decision": {"kind": "rip_as_new"}})
+        );
+    }
+
+    #[test]
+    fn progress_is_flat() {
+        let p = AgentMessage::Progress(Progress {
+            disc_id: Uuid::nil(),
+            stage: ProgressStage::Rip {
+                track_number: 2,
+                fraction: 0.5,
+            },
+        });
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["stage"], "rip");
+        assert_eq!(v["track_number"], 2);
+        assert_eq!(serde_json::from_value::<AgentMessage>(v).unwrap(), p);
+    }
+
+    #[test]
+    fn sidecar_flattens_base() {
+        let sc = Sidecar {
+            base: SidecarBase {
+                schema_version: 1,
+                created_by: "x".into(),
+                disc_id: Uuid::nil(),
+                mb_disc_id: None,
+                disc: Default::default(),
+                tracks: vec![],
+            },
+            written_at: "2026-12-12T00:00:00Z".into(),
+            files: vec![],
+        };
+        let v = serde_json::to_value(&sc).unwrap();
+        assert_eq!(v["schema_version"], 1);
+        assert_eq!(v["written_at"], "2026-12-12T00:00:00Z");
     }
 }
