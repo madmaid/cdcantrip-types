@@ -64,6 +64,8 @@ pub enum AgentMessage {
     DiscInserted(DiscInserted),
     /// ディスクが取り出された。
     DiscRemoved { drive: DriveReport },
+    /// ドライブの状態が変わった（失われてよい）。
+    DriveState(DriveStateReport),
     /// 進捗（失われてよい）。
     Progress(Progress),
     /// outbox からの報告。冪等キーは [`Report::key`] で決まる。
@@ -113,6 +115,9 @@ pub struct Hello {
     pub encoders: Vec<String>,
     #[serde(default)]
     pub storage_targets: Vec<StorageTargetReport>,
+    /// 全ドライブの今の状態。
+    #[serde(default)]
+    pub drive_states: Vec<DriveStateReport>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -214,6 +219,7 @@ mod tests {
             }],
             encoders: vec!["flac".into()],
             storage_targets: vec![],
+            drive_states: vec![],
         });
         let v = serde_json::to_value(&msg).unwrap();
         assert_eq!(
@@ -227,7 +233,8 @@ mod tests {
                     "device_path": "/dev/sr1"
                 }],
                 "encoders": ["flac"],
-                "storage_targets": []
+                "storage_targets": [],
+                "drive_states": []
             })
         );
         assert_eq!(serde_json::from_value::<AgentMessage>(v).unwrap(), msg);

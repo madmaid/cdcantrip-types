@@ -71,6 +71,35 @@ pub enum InsertDecision {
     Ignore,
 }
 
+/// ドライブの今の状態（cdcantrip の ui.md「ホーム」節の「リッピングの進捗」）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DriveStateReport {
+    pub drive: DriveReport,
+    #[serde(flatten)]
+    pub state: DriveState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DriveState {
+    /// ディスクが入っていない（トレイが開いている場合を含む）。
+    NoDisc,
+    /// ディスクを読み込んでいる（TOC・Disc ID・ISRC）。
+    Reading,
+    /// 投入を報告し、サーバーの判定を待っている。
+    AwaitingDecision { disc_id: Uuid },
+    /// 既知ディスクと一致し、ユーザーの選択を待っている（リップしない）。
+    Held { disc_id: Uuid },
+    /// スプールの空きを待っている。
+    WaitingForSpace { disc_id: Uuid },
+    /// リップしている。トラックの進捗は [`Progress`] で送る。
+    Ripping { disc_id: Uuid },
+    /// リップを終えた（ディスクは入ったまま）。
+    Ripped { disc_id: Uuid },
+    /// ディスクは入っているが取り込まない（起動前から入っていた、「何もしない」、読めない等）。
+    Idle,
+}
+
 /// リップ・エンコードの進捗。失われてよい（outbox に入れない）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Progress {
@@ -91,6 +120,29 @@ pub enum ProgressStage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drive_state_is_flat() {
+        let r = DriveStateReport {
+            drive: DriveReport {
+                hardware: crate::DriveHardware::default(),
+                device_path: Some("/dev/sr0".into()),
+            },
+            state: DriveState::Ripping {
+                disc_id: Uuid::nil(),
+            },
+        };
+        let v = serde_json::to_value(crate::AgentMessage::DriveState(r.clone())).unwrap();
+        assert_eq!(v["type"], "drive_state");
+        assert_eq!(v["state"], "ripping");
+        assert_eq!(v["disc_id"], Uuid::nil().to_string());
+        assert_eq!(
+            serde_json::from_value::<crate::AgentMessage>(v).unwrap(),
+            crate::AgentMessage::DriveState(r)
+        );
+        let idle = serde_json::to_value(DriveState::Idle).unwrap();
+        assert_eq!(idle, serde_json::json!({"state": "idle"}));
+    }
 
     #[test]
     fn track_sectors() {
