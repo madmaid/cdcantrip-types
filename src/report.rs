@@ -18,6 +18,10 @@ pub enum Report {
     EncodeFinished(EncodeFinished),
     PlacementFinished(PlacementFinished),
     PlacementFailed(PlacementFailed),
+    RipInterrupted(RipInterrupted),
+    RipResumed(RipResumed),
+    Discarded(Discarded),
+    DiscAbandoned(DiscAbandoned),
 }
 
 impl Report {
@@ -39,6 +43,12 @@ impl Report {
             }
             Self::PlacementFinished(r) => format!("command/{}/finished", r.command_id.0),
             Self::PlacementFailed(r) => format!("command/{}/failed", r.command_id.0),
+            Self::RipInterrupted(r) => {
+                format!("rip-interrupted/{}/{}", r.disc_id, r.interruption)
+            }
+            Self::RipResumed(r) => format!("rip-resumed/{}/{}", r.disc_id, r.interruption),
+            Self::Discarded(r) => format!("command/{}/discarded", r.command_id.0),
+            Self::DiscAbandoned(r) => format!("abandoned/{}", r.disc_id),
         })
     }
 }
@@ -48,11 +58,8 @@ impl Report {
 pub struct DiscRegistered {
     pub disc_id: Uuid,
     pub drive: DriveReport,
-    /// None if the TOC could not be read (`toc_status = failed`).
-    #[serde(default)]
-    pub toc: Option<Toc>,
-    #[serde(default)]
-    pub mb_disc_id: Option<String>,
+    pub toc: Toc,
+    pub mb_disc_id: String,
     /// The MCN read from the disc (not sent when all digits are 0).
     #[serde(default)]
     pub mcn: Option<String>,
@@ -97,12 +104,49 @@ pub enum StageResult {
     Failed,
 }
 
-/// Ripping finished (every track has been read).
+/// Ripping finished (every track has been read, or the user settled an interrupted rip).
+///
+/// The result covers every track of the disc, including those ripped in earlier generations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RipFinished {
     pub disc_id: Uuid,
     pub rip_generation: u32,
     pub result: StageResult,
+    /// The agent tried to eject the disc and could not (ripping.md, "Ejecting the disc").
+    #[serde(default)]
+    pub eject_failed: bool,
+}
+
+/// Ripping stopped before every track was read (the disc was taken out, or it was missing after a
+/// restart). The agent keeps the ripped tracks and waits for the disc (ripping.md, "Interrupted rips").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RipInterrupted {
+    pub disc_id: Uuid,
+    /// Counts the interruptions of this disc (1 for the first).
+    pub interruption: u32,
+}
+
+/// The disc of an interrupted rip was inserted again and ripping goes on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RipResumed {
+    pub disc_id: Uuid,
+    /// The interruption this resumes (as in [`RipInterrupted`]).
+    pub interruption: u32,
+    /// The drive ripping from now on (it may differ from the one before).
+    pub drive: DriveReport,
+}
+
+/// The disc's files and local state were deleted, as the server commanded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Discarded {
+    pub command_id: CommandId,
+    pub disc_id: Uuid,
+}
+
+/// The agent deleted an interrupted disc on its own (`interrupted_rip_default_action = delete`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscAbandoned {
+    pub disc_id: Uuid,
 }
 
 /// The encoding result of one track × format.
