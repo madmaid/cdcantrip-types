@@ -1,17 +1,17 @@
-//! ディスクの投入・TOC・進捗に関する型。
+//! Types for disc insertion, the TOC and progress.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::DriveReport;
 
-/// ディスクの TOC。セクタの位置は LBA（プログラム領域の先頭を 0 とする。MusicBrainz の offset から 150 を引いた値）。
+/// The TOC of a disc. Sector positions are LBAs (0 is the start of the program area; the MusicBrainz offset minus 150).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Toc {
     pub first_track: u8,
     pub last_track: u8,
     pub tracks: Vec<TocTrack>,
-    /// リードアウトの開始位置。最後のトラックの終わり。
+    /// Start of the lead-out, i.e. the end of the last track.
     pub leadout_lba: u32,
 }
 
@@ -19,7 +19,7 @@ pub struct Toc {
 pub struct TocTrack {
     pub number: u8,
     pub start_lba: u32,
-    /// データトラック（CD-Extra 等）なら false。リップしない。
+    /// False for a data track (CD-Extra, etc.). Data tracks are not ripped.
     #[serde(default = "yes")]
     pub is_audio: bool,
 }
@@ -29,7 +29,7 @@ fn yes() -> bool {
 }
 
 impl Toc {
-    /// トラックのセクタ数（次のトラックの開始位置またはリードアウトまで）。
+    /// Number of sectors in the track (up to the start of the next track or the lead-out).
     #[must_use]
     pub fn track_sectors(&self, number: u8) -> Option<u32> {
         let i = self.tracks.iter().position(|t| t.number == number)?;
@@ -40,38 +40,38 @@ impl Toc {
         end.checked_sub(self.tracks[i].start_lba)
     }
 
-    /// リップするトラックの番号。
+    /// Number of the track being ripped.
     pub fn audio_track_numbers(&self) -> impl Iterator<Item = u8> + '_ {
         self.tracks.iter().filter(|t| t.is_audio).map(|t| t.number)
     }
 }
 
-/// ディスクの投入（接続中のみ送る。サーバーは [`crate::ServerMessage::InsertDecision`] で答える）。
+/// A disc was inserted (sent only while connected; the server answers with [`crate::ServerMessage::InsertDecision`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscInserted {
-    /// エージェントが発行した仮の Disc の UUID（UUIDv7）。新規としてリップすればこれが Disc の UUID になる。
+    /// Provisional disc UUID issued by the agent (UUIDv7). It becomes the disc's UUID if the disc is ripped as new.
     pub disc_id: Uuid,
     pub drive: DriveReport,
-    /// TOC を読めなかったら None。
+    /// None if the TOC could not be read.
     #[serde(default)]
     pub toc: Option<Toc>,
     #[serde(default)]
     pub mb_disc_id: Option<String>,
 }
 
-/// ディスク投入時のサーバーの判定（ripping.md「ディスク投入時の判定」節）。
+/// The server's decision on an inserted disc (ripping.md, "Decisions on disc insertion").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InsertDecision {
-    /// 新規の Disc としてリップする。
+    /// Rip it as a new disc.
     RipAsNew,
-    /// 既存の Disc と一致した。ユーザーの選択を待つ（リップしない）。
+    /// It matched an existing disc. Wait for the user's choice (do not rip).
     Hold,
-    /// 何もしない（ディスクを取り出す）。
+    /// Do nothing (eject the disc).
     Ignore,
 }
 
-/// ドライブの今の状態（cdcantrip の ui.md「ホーム」節の「リッピングの進捗」）。
+/// The current state of a drive ("Ripping progress" in cdcantrip's ui.md, "Home").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DriveStateReport {
     pub drive: DriveReport,
@@ -82,25 +82,25 @@ pub struct DriveStateReport {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum DriveState {
-    /// ディスクが入っていない（トレイが開いている場合を含む）。
+    /// No disc (including when the tray is open).
     NoDisc,
-    /// ディスクを読み込んでいる（TOC・Disc ID・ISRC）。
+    /// Reading the disc (TOC, disc ID, ISRC).
     Reading,
-    /// 投入を報告し、サーバーの判定を待っている。
+    /// Insertion reported; waiting for the server's decision.
     AwaitingDecision { disc_id: Uuid },
-    /// 既知ディスクと一致し、ユーザーの選択を待っている（リップしない）。
+    /// Matched a known disc; waiting for the user's choice (not ripping).
     Held { disc_id: Uuid },
-    /// スプールの空きを待っている。
+    /// Waiting for free space in the spool.
     WaitingForSpace { disc_id: Uuid },
-    /// リップしている。トラックの進捗は [`Progress`] で送る。
+    /// Ripping. Track progress is sent as [`Progress`].
     Ripping { disc_id: Uuid },
-    /// リップを終えた（ディスクは入ったまま）。
+    /// Ripping finished (the disc is still in the drive).
     Ripped { disc_id: Uuid },
-    /// ディスクは入っているが取り込まない（起動前から入っていた、「何もしない」、読めない等）。
+    /// A disc is in the drive but will not be ripped (it was there before startup, "do nothing" was chosen, it could not be read, etc.).
     Idle,
 }
 
-/// リップ・エンコードの進捗。失われてよい（outbox に入れない）。
+/// Ripping and encoding progress. May be lost (not put in the outbox).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Progress {
     pub disc_id: Uuid,
@@ -111,9 +111,9 @@ pub struct Progress {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case")]
 pub enum ProgressStage {
-    /// トラックを読み出し中。`fraction` はそのトラックの中での割合（0〜1）。
+    /// Reading a track. `fraction` is the share of that track done (0 to 1).
     Rip { track_number: u8, fraction: f32 },
-    /// エンコードを終えたトラック × 形式の数と、全体の数。
+    /// Number of track × format encodings finished, and the total.
     Encode { done: u32, total: u32 },
 }
 

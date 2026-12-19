@@ -1,7 +1,7 @@
-//! エージェントからの報告（architecture.md「配信の保証」節）。
+//! Reports from the agent (architecture.md, "Delivery guarantees").
 //!
-//! 報告はエージェントの outbox に永続化し、冪等キーを付けて発生順に送る。サーバーは
-//! [`crate::ServerMessage::ReportAck`] を返し、同じキーの報告は重複として無視する。
+//! Reports are persisted in the agent's outbox and sent in order, each with an idempotency key. The server
+//! answers with [`crate::ServerMessage::ReportAck`] and ignores a report whose key it has already seen.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -21,7 +21,7 @@ pub enum Report {
 }
 
 impl Report {
-    /// 報告の冪等キー。種別と対象から決まる。
+    /// The idempotency key of the report, derived from its kind and target.
     #[must_use]
     pub fn key(&self) -> IdempotencyKey {
         IdempotencyKey(match self {
@@ -43,20 +43,20 @@ impl Report {
     }
 }
 
-/// Disc の登録（リップを始めるとき）。
+/// Registering a disc (when ripping starts).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscRegistered {
     pub disc_id: Uuid,
     pub drive: DriveReport,
-    /// TOC を読めなかったら None（`toc_status = failed`）。
+    /// None if the TOC could not be read (`toc_status = failed`).
     #[serde(default)]
     pub toc: Option<Toc>,
     #[serde(default)]
     pub mb_disc_id: Option<String>,
-    /// ディスクから読んだ MCN（全桁 0 は送らない）。
+    /// The MCN read from the disc (not sent when all digits are 0).
     #[serde(default)]
     pub mcn: Option<String>,
-    /// ディスクから読んだトラックごとの ISRC。
+    /// The ISRC of each track, read from the disc.
     #[serde(default)]
     pub isrcs: Vec<TrackIsrc>,
     pub rip_settings_version: u32,
@@ -68,19 +68,19 @@ pub struct TrackIsrc {
     pub isrc: String,
 }
 
-/// トラックのリップ結果。`rip_generation` はリップし直しのたびに増える（初回は 0）。
+/// The rip result of a track. `rip_generation` increases on every re-rip (0 for the first).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrackRipped {
     pub disc_id: Uuid,
     pub track_number: u8,
     pub rip_generation: u32,
     pub ok: bool,
-    /// リッピング実装が算出する CRC（16 進）。
+    /// The CRC computed by the ripping implementation (hex).
     #[serde(default)]
     pub crc: Option<String>,
     #[serde(default)]
     pub read_error_count: u32,
-    /// トラック単位の読み直しの回数（初回を含まない）。
+    /// Number of track-level re-reads (not counting the first read).
     #[serde(default)]
     pub retry_count: u32,
     #[serde(default)]
@@ -97,7 +97,7 @@ pub enum StageResult {
     Failed,
 }
 
-/// リップの終了（全トラックを読み終えた）。
+/// Ripping finished (every track has been read).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RipFinished {
     pub disc_id: Uuid,
@@ -105,7 +105,7 @@ pub struct RipFinished {
     pub result: StageResult,
 }
 
-/// トラック × 形式のエンコードの結果。
+/// The encoding result of one track × format.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrackEncoded {
     pub disc_id: Uuid,
@@ -113,12 +113,12 @@ pub struct TrackEncoded {
     pub format: String,
     pub rip_generation: u32,
     pub ok: bool,
-    /// `pending_dir` からの相対パス（成功時）。
+    /// Path relative to `pending_dir` (on success).
     #[serde(default)]
     pub path: Option<String>,
 }
 
-/// エンコードの終了（全トラック × 全形式）。
+/// Encoding finished (every track × every format).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EncodeFinished {
     pub disc_id: Uuid,
@@ -126,13 +126,13 @@ pub struct EncodeFinished {
     pub result: StageResult,
 }
 
-/// 配置の完了。
+/// Placement finished.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlacementFinished {
     pub command_id: CommandId,
     pub disc_id: Uuid,
     pub files: Vec<PlacedFile>,
-    /// 保管先に書き込んだ log の本文。
+    /// The body of the log written to the storage target.
     pub log: String,
 }
 
@@ -140,13 +140,13 @@ pub struct PlacementFinished {
 pub struct PlacedFile {
     pub track_number: u8,
     pub format: String,
-    /// 保管先ルートからの相対パス。
+    /// Path relative to the storage target root.
     pub path: String,
     pub size_bytes: u64,
     pub sha256: String,
 }
 
-/// 配置の失敗。
+/// Placement failed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlacementFailed {
     pub command_id: CommandId,
@@ -157,14 +157,14 @@ pub struct PlacementFailed {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlacementFailure {
-    /// 配置先に別の Disc の成果物がある（何も書き込んでいない）。
+    /// Files of another disc exist at the destination (nothing was written).
     Conflict { paths: Vec<String> },
-    /// 命令が指す保管先をエージェントが持っていない。
+    /// The agent does not have the storage target named in the command.
     UnknownStorageTarget,
-    /// 仮ディレクトリのファイルがない。
+    /// Files in the pending directory are missing.
     MissingSource { paths: Vec<String> },
-    /// タグの書き込みに失敗した。
+    /// Writing tags failed.
     TagWrite { detail: String },
-    /// 読み書きのエラー。
+    /// An I/O error.
     Io { detail: String },
 }

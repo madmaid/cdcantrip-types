@@ -1,8 +1,8 @@
-//! サーバーからエージェントへの命令（architecture.md「配信の保証」節）。
+//! Commands from the server to the agent (architecture.md, "Delivery guarantees").
 //!
-//! 命令は ID 付きで送り、エージェントは [`crate::AgentMessage::CommandAck`] で受領を返す。
-//! 受領が返らないまま切断した命令は、再接続後に同じ ID で再送する。エージェントは処理済みの ID を
-//! 記録し、同じ命令を二重に実行しない（受領だけ返し直す）。
+//! Each command carries an ID, and the agent acknowledges it with [`crate::AgentMessage::CommandAck`].
+//! A command left unacknowledged when the connection drops is resent with the same ID after reconnecting. The agent
+//! records the IDs it has processed and never runs the same command twice (it only acknowledges again).
 
 use std::collections::BTreeMap;
 
@@ -12,21 +12,21 @@ use uuid::Uuid;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
-    /// タグ書込と保管先への配置（storage.md「配置」節）。
+    /// Writing tags and placing the files on a storage target (storage.md, "Placement").
     Place(Place),
 }
 
-/// 配置の命令。パス・タグ・サイドカーの内容はサーバーが決め、エージェントはそのとおりに書く。
+/// A placement command. The server decides paths, tags and sidecar contents; the agent writes them as given.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
     pub disc_id: Uuid,
     pub storage_target_id: Uuid,
     pub files: Vec<PlaceFile>,
-    /// ディスクルートごとの TOC・log・サイドカーの名前。
+    /// Names of the TOC, log and sidecar for each disc root.
     pub disc_roots: Vec<DiscRoot>,
-    /// サイドカーの内容（`written_at` とファイル一覧はエージェントが埋める）。
+    /// Sidecar contents (the agent fills in `written_at` and the file list).
     pub sidecar: SidecarBase,
-    /// アートワーク（M4）。
+    /// Artwork (M4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artwork: Option<ArtworkRef>,
 }
@@ -35,18 +35,18 @@ pub struct Place {
 pub struct PlaceFile {
     pub track_number: u8,
     pub format: String,
-    /// `pending_dir` からの相対パス（エンコード完了の報告のとおり）。
+    /// Path relative to `pending_dir` (as given in the encoding report).
     pub source: String,
-    /// 保管先ルートからの相対パス。
+    /// Path relative to the storage target root.
     pub dest: String,
     pub tags: Tags,
 }
 
-/// 書き込むタグ。サーバーが内部モデルから各形式のキーと値に変換したもの（metadata.md「書き出し」節）。
+/// Tags to write: the server's conversion of the internal model into keys and values for each format (metadata.md, "Writing").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "container", rename_all = "snake_case")]
 pub enum Tags {
-    /// FLAC。同じキーを繰り返して複数の値を書く。既存のコメントはすべて置き換える。
+    /// FLAC. Multiple values are written by repeating the key. All existing comments are replaced.
     VorbisComment { fields: Vec<TagField> },
 }
 
@@ -58,24 +58,24 @@ pub struct TagField {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscRoot {
-    /// 保管先ルートからの相対パス。
+    /// Path relative to the storage target root.
     pub dir: String,
-    /// ディスクテンプレートを展開したファイル名（拡張子を含む）。
+    /// File name from the expanded disc template (with extension).
     pub toc_name: String,
     pub log_name: String,
     pub sidecar_name: String,
 }
 
-/// サイドカー（`{disc_template}.cdcantrip.json`）のうち、サーバーが決める部分（disc-management.md）。
+/// The part of the sidecar (`{disc_template}.cdcantrip.json`) that the server decides (disc-management.md).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SidecarBase {
     pub schema_version: u32,
-    /// 作成したソフトとバージョン（例: `cdcantrip 0.1.0`）。
+    /// The software that created it, with version (e.g. `cdcantrip 0.1.0`).
     pub created_by: String,
     pub disc_id: Uuid,
     #[serde(default)]
     pub mb_disc_id: Option<String>,
-    /// ディスク単位のメタデータ（解決後の値。項目名 → 値のリスト）。
+    /// Disc-level metadata (resolved values; field name → list of values).
     pub disc: BTreeMap<String, Vec<String>>,
     pub tracks: Vec<SidecarTrack>,
 }
@@ -86,31 +86,31 @@ pub struct SidecarTrack {
     pub metadata: BTreeMap<String, Vec<String>>,
 }
 
-/// サイドカーとして書き込む全体。エージェントが [`SidecarBase`] にファイル一覧を足して作る。
+/// The whole sidecar as written. The agent builds it by adding the file list to [`SidecarBase`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sidecar {
     #[serde(flatten)]
     pub base: SidecarBase,
-    /// 書き込んだ日時（RFC 3339）。
+    /// When it was written (RFC 3339).
     pub written_at: String,
     pub files: Vec<SidecarFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SidecarFile {
-    /// ディスクルートからの相対パス。
+    /// Path relative to the disc root.
     pub path: String,
     pub track_number: u8,
     pub format: String,
     pub size_bytes: u64,
-    /// 方式名 → 値。`sha256` は必須。
+    /// Algorithm name → value. `sha256` is required.
     pub checksums: BTreeMap<String, String>,
 }
 
-/// アートワークの原寸の画像。エージェントは受領を返す前に HTTP で取得する（artwork.md）。
+/// The full-size artwork image. The agent fetches it over HTTP before acknowledging the command (artwork.md).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtworkRef {
-    /// サーバーのオリジンからの相対パス。`Authorization: Bearer <エージェントトークン>` で取得する。
+    /// Path relative to the server origin. Fetched with `Authorization: Bearer <agent token>`.
     pub path: String,
     pub content_type: String,
     pub sha256: String,

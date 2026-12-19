@@ -1,11 +1,11 @@
-//! cdcantrip のエージェントプロトコル（制御チャネル）のメッセージの型。
+//! Message types of the cdcantrip agent protocol (the control channel).
 //!
-//! 制御チャネルは WebSocket のテキストフレームで、1 フレームに 1 つの JSON を送る。
-//! JSON の外枠は `{"type": "<種別>", ...種別ごとの項目}`。
+//! The control channel uses WebSocket text frames, one JSON value per frame.
+//! The outer shape of the JSON is `{"type": "<kind>", ...fields of that kind}`.
 //!
-//! 互換性の規則（cdcantrip の `.claude/rules/implementation-plan/repositories.md`）:
-//! マイナーバージョン内ではフィールドの追加のみを許し、受信側は未知のフィールドを無視する。
-//! 0.x の間は互換性の規則を適用しない。
+//! Compatibility rules (`.claude/rules/implementation-plan/repositories.md` in cdcantrip):
+//! within a minor version only fields may be added, and receivers ignore unknown fields.
+//! The rules do not apply while the version is 0.x.
 
 mod command;
 mod disc;
@@ -20,84 +20,84 @@ pub use settings::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// プロトコルのバージョン（cdcantrip-protocol のメジャーバージョンと対応させる）。
+/// The protocol version (matches the major version of cdcantrip-protocol).
 pub const PROTOCOL_VERSION: u32 = 0;
 
-/// エージェントが送るハートビートの既定の間隔（秒）。実際の値は [`Welcome`] で受け取る。
+/// Default heartbeat interval of the agent (seconds). The actual value comes in [`Welcome`].
 pub const DEFAULT_HEARTBEAT_INTERVAL_SECS: u32 = 15;
 
-/// ハートビートが何回分途絶えたらオフラインとみなすか。
+/// How many missed heartbeats mean the agent is offline.
 pub const OFFLINE_AFTER_MISSED_HEARTBEATS: u32 = 3;
 
-/// 再接続の待ち時間の上限（秒）。待ち時間は 1 秒から倍々に増やし、ここで頭打ちにする。
+/// Upper limit of the reconnect delay (seconds). The delay starts at 1 second and doubles up to this limit.
 pub const MAX_RECONNECT_DELAY_SECS: u32 = 60;
 
-/// 制御チャネルのパス（サーバーのオリジンからの相対）。認証は `Authorization: Bearer <エージェントトークン>`。
+/// Path of the control channel (relative to the server origin). Authenticated with `Authorization: Bearer <agent token>`.
 pub const AGENT_WS_PATH: &str = "/api/agent/ws";
 
-/// サーバーからエージェントへの命令の ID。エージェントは処理済みの ID を記録し、二重に実行しない。
+/// ID of a command from the server to the agent. The agent records processed IDs and never runs one twice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct CommandId(pub Uuid);
 
-/// エージェントからの報告の冪等キー。サーバーは同じキーの報告を重複として無視する（受領は返す）。
+/// Idempotency key of an agent report. The server ignores a report whose key it has seen (it still acknowledges it).
 ///
-/// 例: Disc の登録は `disc/{disc_id}`、トラックのリップ結果は `rip/{disc_id}/{track_number}/{世代}`。
+/// E.g. registering a disc is `disc/{disc_id}`, a track's rip result is `rip/{disc_id}/{track_number}/{generation}`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct IdempotencyKey(pub String);
 
-/// エージェント → サーバー。
+/// Agent → server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-#[allow(clippy::large_enum_variant)] // 受け取ってすぐ処理する。大きさは問題にならない
+#[allow(clippy::large_enum_variant)] // Handled as soon as it is received, so the size does not matter
 pub enum AgentMessage {
-    /// 接続直後に 1 回だけ送る。
+    /// Sent once, right after connecting.
     Hello(Hello),
-    /// [`Welcome::heartbeat_interval_secs`] ごとに送る。
+    /// Sent every [`Welcome::heartbeat_interval_secs`].
     Heartbeat(Heartbeat),
-    /// 命令の受領。
+    /// Acknowledges a command.
     CommandAck { command_id: CommandId },
-    /// 接続しているドライブが変わった（USB の抜き差し等）。その時点の全ドライブを送る。
+    /// The connected drives changed (USB plugged or unplugged, etc.). Sends every drive at that moment.
     Drives { drives: Vec<DriveReport> },
-    /// ディスクの投入。サーバーの判定を求める（接続中のみ）。
+    /// A disc was inserted. Asks the server for a decision (only while connected).
     DiscInserted(DiscInserted),
-    /// ディスクが取り出された。
+    /// A disc was ejected.
     DiscRemoved { drive: DriveReport },
-    /// ドライブの状態が変わった（失われてよい）。
+    /// A drive's state changed (may be lost).
     DriveState(DriveStateReport),
-    /// 進捗（失われてよい）。
+    /// Progress (may be lost).
     Progress(Progress),
-    /// outbox からの報告。冪等キーは [`Report::key`] で決まる。
+    /// A report from the outbox. Its idempotency key comes from [`Report::key`].
     Report { report: Report },
 }
 
-/// サーバー → エージェント。
+/// Server → agent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-#[allow(clippy::large_enum_variant)] // 受け取ってすぐ処理する。大きさは問題にならない
+#[allow(clippy::large_enum_variant)] // Handled as soon as it is received, so the size does not matter
 pub enum ServerMessage {
-    /// `hello` を受け入れた。
+    /// The `hello` was accepted.
     Welcome(Welcome),
-    /// 報告の受領。エージェントは outbox から該当の報告を削除する。
+    /// Acknowledges a report. The agent removes it from the outbox.
     ReportAck { key: IdempotencyKey },
-    /// 報告を受け付けない（送り直しても結果は変わらない）。エージェントは outbox から削除し、記録を残す。
+    /// The report is rejected (resending would give the same result). The agent removes it from the outbox and keeps a record.
     ReportRejected {
         key: IdempotencyKey,
         code: ErrorCode,
         #[serde(default)]
         detail: String,
     },
-    /// リップ設定。`welcome` の直後と、設定が変わったときに送る。
+    /// Rip settings. Sent right after `welcome` and whenever the settings change.
     RipSettings(RipSettings),
-    /// ディスク投入時の判定。
+    /// The decision on an inserted disc.
     InsertDecision {
         disc_id: Uuid,
         decision: InsertDecision,
     },
-    /// 命令。エージェントは `command_ack` を返す。
+    /// A command. The agent answers with `command_ack`.
     Command { id: CommandId, command: Command },
-    /// サーバーが接続を閉じる理由。送った直後にサーバーは接続を閉じる。
+    /// Why the server is closing the connection. The server closes it right after sending this.
     Disconnect { reason: DisconnectReason },
 }
 
@@ -105,17 +105,17 @@ pub enum ServerMessage {
 pub struct Hello {
     pub protocol_version: u32,
     pub agent_version: String,
-    /// 設定中継の暗号化に使う公開鍵。`rclone` の対応までは送らなくてよい。
+    /// Public key used to encrypt relayed settings. May be omitted until `rclone` is supported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_key: Option<String>,
     #[serde(default)]
     pub drives: Vec<DriveReport>,
-    /// 利用可能なエンコード形式（`flac` / `mp3` / `wav` / `aiff`）。
+    /// Available encoding formats (`flac` / `mp3` / `wav` / `aiff`).
     #[serde(default)]
     pub encoders: Vec<String>,
     #[serde(default)]
     pub storage_targets: Vec<StorageTargetReport>,
-    /// 全ドライブの今の状態。
+    /// The current state of every drive.
     #[serde(default)]
     pub drive_states: Vec<DriveStateReport>,
 }
@@ -128,7 +128,7 @@ pub struct DriveHardware {
     pub model: Option<String>,
     #[serde(default)]
     pub revision: Option<String>,
-    /// 取得できないドライブもある。USB では変換チップのシリアルのことがある。
+    /// Some drives do not report one. Over USB it may be the serial of the bridge chip.
     #[serde(default)]
     pub serial: Option<String>,
 }
@@ -136,7 +136,7 @@ pub struct DriveHardware {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DriveReport {
     pub hardware: DriveHardware,
-    /// エージェントのホスト上のデバイスパス（例: `/dev/sr0`）。
+    /// Device path on the agent's host (e.g. `/dev/sr0`).
     #[serde(default)]
     pub device_path: Option<String>,
 }
@@ -150,7 +150,7 @@ pub enum StorageKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageTargetReport {
-    /// エージェントが保管先の作成時に発行する。
+    /// Issued by the agent when it creates the storage target.
     pub id: Uuid,
     pub display_name: String,
     pub kind: StorageKind,
@@ -175,25 +175,25 @@ pub struct Welcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DisconnectReason {
-    /// プロトコルのバージョンが合わない。エージェントは再接続せず、更新を促す。
+    /// The protocol versions do not match. The agent does not reconnect and asks to be updated.
     IncompatibleProtocol { supported_versions: Vec<u32> },
-    /// 同じエージェントの新しい接続が来たため、古い接続を閉じる。
+    /// A newer connection from the same agent arrived, so the old one is closed.
     Replaced,
-    /// `hello` より前に別のメッセージが来た等、手順の誤り。
+    /// Protocol violation, e.g. another message arrived before `hello`.
     ProtocolViolation { detail: String },
 }
 
-/// エラーコード。言語によらない識別子で、表示用の文言はクライアントが作る。
+/// Error codes: language-independent identifiers. Clients build the text shown to users.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
-    /// 報告が指す Disc がない（登録前の報告等）。
+    /// The disc named in the report does not exist (e.g. a report before registration).
     UnknownDisc,
-    /// 報告が指す Disc・命令が、このエージェントのものでない。
+    /// The disc or command named in the report does not belong to this agent.
     NotOwned,
-    /// Disc は削除された（エージェントは破棄の命令を待つ）。
+    /// The disc was deleted (the agent should wait for the discard command).
     DiscDeleted,
-    /// 報告の内容が不正。
+    /// The report content is invalid.
     Invalid,
 }
 
