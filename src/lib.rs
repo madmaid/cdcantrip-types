@@ -70,6 +70,16 @@ pub enum AgentMessage {
     Progress(Progress),
     /// A report from the outbox. Its idempotency key comes from [`Report::key`].
     Report { report: Report },
+    /// What the agent holds (sent after `welcome` and when asked). Used for the consistency check
+    /// (ripping.md, "Consistency check").
+    Inventory(Inventory),
+    /// The result of [`ServerMessage::Eject`].
+    EjectResult {
+        drive: DriveReport,
+        ok: bool,
+        #[serde(default)]
+        detail: String,
+    },
 }
 
 /// Server → agent.
@@ -99,6 +109,52 @@ pub enum ServerMessage {
     Command { id: CommandId, command: Command },
     /// Why the server is closing the connection. The server closes it right after sending this.
     Disconnect { reason: DisconnectReason },
+    /// Eject the disc in the drive now. Not resent: sent only while the agent is connected.
+    Eject { drive: DriveReport },
+    /// Send an [`AgentMessage::Inventory`].
+    RequestInventory,
+    /// Put every report about the disc in the outbox again (the server lost them, e.g. its
+    /// database was restored from a backup).
+    Resync { disc_id: Uuid },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Inventory {
+    /// Discs being processed (from insertion until placement or discard).
+    pub discs: Vec<InventoryDisc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InventoryDisc {
+    pub disc_id: Uuid,
+    pub rip_generation: u32,
+    /// The rip was interrupted and waits for the disc.
+    #[serde(default)]
+    pub awaiting_reinsert: bool,
+    pub tracks: Vec<InventoryTrack>,
+    /// Encoded files in the pending directory.
+    #[serde(default)]
+    pub encoded: Vec<InventoryFile>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InventoryTrack {
+    pub number: u8,
+    pub state: TrackRipState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackRipState {
+    Pending,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InventoryFile {
+    pub track_number: u8,
+    pub format: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -164,6 +220,9 @@ pub struct Heartbeat {
     pub spool_free_bytes: Option<u64>,
     #[serde(default)]
     pub pending_dir_free_bytes: Option<u64>,
+    /// Ripping or encoding is paused until space frees up (architecture.md, "Spool space").
+    #[serde(default)]
+    pub paused_for_space: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,7 +311,8 @@ mod tests {
             msg,
             AgentMessage::Heartbeat(Heartbeat {
                 spool_free_bytes: Some(10),
-                pending_dir_free_bytes: None
+                pending_dir_free_bytes: None,
+                paused_for_space: false,
             })
         );
     }
@@ -442,5 +502,95 @@ mod m1_tests {
         let v = serde_json::to_value(&sc).unwrap();
         assert_eq!(v["schema_version"], 1);
         assert_eq!(v["written_at"], "2026-12-12T00:00:00Z");
+    }
+}
+
+#[cfg(test)]
+mod m3_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn rerip_decision_shape() {
+        let msg = ServerMessage::InsertDecision {
+            disc_id: Uuid::nil(),
+            decision: InsertDecision::Rerip(Rerip {
+                disc_id: Uuid::nil(),
+                rip_generation: 2,
+                tracks: Some(vec![3]),
+            }),
+        };
+        let v = serde_json::to_value(&msg).unwrap();
+        assert_eq!(v["decision"]["kind"], "rerip");
+        assert_eq!(v["decision"]["tracks"], json!([3]));
+        let back: ServerMessage = serde_json::from_value(v).unwrap();
+        assert_eq!(back, msg);
+    }
+
+    #[test]
+    fn new_commands_round_trip() {
+        for command in [
+            Command::Discard {
+                disc_id: Uuid::nil(),
+            },
+            Command::SettleInterrupted {
+                disc_id: Uuid::nil(),
+                result: SettleResult::PartiallyDone,
+            },
+        ] {
+            let msg = ServerMessage::Command {
+                id: CommandId(Uuid::nil()),
+                command,
+            };
+            let s = serde_json::to_string(&msg).unwrap();
+            assert_eq!(serde_json::from_str::<ServerMessage>(&s).unwrap(), msg);
+        }
+    }
+
+    #[test]
+    fn rip_finished_without_eject_failed_still_parses() {
+        let r: RipFinished = serde_json::from_value(json!({
+            "disc_id": Uuid::nil(),
+            "rip_generation": 0,
+            "result": "done",
+        }))
+        .unwrap();
+        assert!(!r.eject_failed);
+    }
+
+    #[test]
+    fn new_report_keys_differ() {
+        let a = Report::RipInterrupted(RipInterrupted {
+            disc_id: Uuid::nil(),
+            interruption: 1,
+        });
+        let b = Report::RipInterrupted(RipInterrupted {
+            disc_id: Uuid::nil(),
+            interruption: 2,
+        });
+        assert_ne!(a.key(), b.key());
+    }
+
+    #[test]
+    fn inventory_and_heartbeat_round_trip() {
+        let msg = AgentMessage::Inventory(Inventory {
+            discs: vec![InventoryDisc {
+                disc_id: Uuid::nil(),
+                rip_generation: 0,
+                awaiting_reinsert: true,
+                tracks: vec![InventoryTrack {
+                    number: 1,
+                    state: TrackRipState::Done,
+                }],
+                encoded: vec![InventoryFile {
+                    track_number: 1,
+                    format: "flac".into(),
+                }],
+            }],
+        });
+        let s = serde_json::to_string(&msg).unwrap();
+        assert_eq!(serde_json::from_str::<AgentMessage>(&s).unwrap(), msg);
+        let hb: Heartbeat = serde_json::from_value(json!({})).unwrap();
+        assert!(!hb.paused_for_space);
     }
 }

@@ -9,11 +9,26 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+// Commands are few and short-lived, so boxing the large variant is not worth the noise
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Command {
     /// Writing tags and placing the files on a storage target (storage.md, "Placement").
     Place(Place),
+    /// Stop processing the disc and delete its spool, pending directory and local state
+    /// (ripping.md, "Cancelling a rip and deleting a disc"). Answered with [`crate::Report::Discarded`].
+    Discard { disc_id: Uuid },
+    /// Settle an interrupted rip with the tracks ripped so far. Answered with
+    /// [`crate::Report::RipFinished`]; encoding then goes on as usual.
+    SettleInterrupted { disc_id: Uuid, result: SettleResult },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettleResult {
+    PartiallyDone,
+    Failed,
 }
 
 /// A placement command. The server decides paths, tags and sidecar contents; the agent writes them as given.

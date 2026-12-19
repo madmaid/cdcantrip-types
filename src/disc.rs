@@ -52,14 +52,14 @@ pub struct DiscInserted {
     /// Provisional disc UUID issued by the agent (UUIDv7). It becomes the disc's UUID if the disc is ripped as new.
     pub disc_id: Uuid,
     pub drive: DriveReport,
-    /// None if the TOC could not be read.
-    #[serde(default)]
-    pub toc: Option<Toc>,
-    #[serde(default)]
-    pub mb_disc_id: Option<String>,
+    pub toc: Toc,
+    pub mb_disc_id: String,
 }
 
 /// The server's decision on an inserted disc (ripping.md, "Decisions on disc insertion").
+///
+/// After [`InsertDecision::Hold`], the server sends another decision for the same provisional
+/// `disc_id` once the user has chosen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InsertDecision {
@@ -69,6 +69,20 @@ pub enum InsertDecision {
     Hold,
     /// Do nothing (eject the disc).
     Ignore,
+    /// Rip an existing disc of this agent again from the inserted disc (ripping.md, "Conditions
+    /// and steps for ripping again"). The provisional `disc_id` is dropped.
+    Rerip(Rerip),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rerip {
+    /// The existing disc to rip again.
+    pub disc_id: Uuid,
+    /// The generation of the new rip results (one more than the last).
+    pub rip_generation: u32,
+    /// Tracks to rip again. `None` means every track (the agent first deletes the disc's files).
+    #[serde(default)]
+    pub tracks: Option<Vec<u8>>,
 }
 
 /// The current state of a drive ("Ripping progress" in cdcantrip's ui.md, "Home").
@@ -94,8 +108,10 @@ pub enum DriveState {
     WaitingForSpace { disc_id: Uuid },
     /// Ripping. Track progress is sent as [`Progress`].
     Ripping { disc_id: Uuid },
-    /// Ripping finished (the disc is still in the drive).
+    /// Ripping finished (the disc is still in the drive, e.g. it could not be ejected).
     Ripped { disc_id: Uuid },
+    /// The TOC could not be read, so the disc is not ripped (ripping.md, "The TOC cannot be read").
+    TocUnreadable,
     /// A disc is in the drive but will not be ripped (it was there before startup, "do nothing" was chosen, it could not be read, etc.).
     Idle,
 }
