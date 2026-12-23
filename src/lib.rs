@@ -7,14 +7,18 @@
 //! within a minor version only fields may be added, and receivers ignore unknown fields.
 //! The rules do not apply while the version is 0.x.
 
+mod accuraterip;
 mod command;
 mod disc;
 mod report;
+mod scan;
 mod settings;
 
+pub use accuraterip::*;
 pub use command::*;
 pub use disc::*;
 pub use report::*;
+pub use scan::*;
 pub use settings::*;
 
 use serde::{Deserialize, Serialize};
@@ -80,6 +84,10 @@ pub enum AgentMessage {
         #[serde(default)]
         detail: String,
     },
+    /// Directories found by a scan, in batches.
+    ScanDirs(ScanDirs),
+    /// A scan ended. Results of a scan are not resent: if the connection drops, scan again.
+    ScanFinished(ScanFinished),
 }
 
 /// Server → agent.
@@ -113,6 +121,11 @@ pub enum ServerMessage {
     Eject { drive: DriveReport },
     /// Send an [`AgentMessage::Inventory`].
     RequestInventory,
+    /// Scan a storage target for sidecars (storage.md, "File scan"). Not resent.
+    Scan {
+        scan_id: Uuid,
+        storage_target_id: Uuid,
+    },
     /// Put every report about the disc in the outbox again (the server lost them, e.g. its
     /// database was restored from a backup).
     Resync { disc_id: Uuid },
@@ -415,6 +428,7 @@ mod m1_tests {
                     toc_name: "A - B.toc".into(),
                     log_name: "A - B.log".into(),
                     sidecar_name: "A - B.cdcantrip.json".into(),
+                    artwork_name: None,
                 }],
                 sidecar: SidecarBase {
                     schema_version: 1,
@@ -425,6 +439,7 @@ mod m1_tests {
                     tracks: vec![],
                 },
                 artwork: None,
+                accuraterip: None,
             }),
         };
         let v = serde_json::to_value(&msg).unwrap();
@@ -462,11 +477,13 @@ mod m1_tests {
 
         let d = ServerMessage::InsertDecision {
             disc_id: Uuid::nil(),
-            decision: InsertDecision::RipAsNew,
+            decision: InsertDecision::RipAsNew {
+                accuraterip: Vec::new(),
+            },
         };
         assert_eq!(
             serde_json::to_value(&d).unwrap(),
-            json!({"type": "insert_decision", "disc_id": Uuid::nil(), "decision": {"kind": "rip_as_new"}})
+            json!({"type": "insert_decision", "disc_id": Uuid::nil(), "decision": {"kind": "rip_as_new", "accuraterip": []}})
         );
     }
 
@@ -518,6 +535,7 @@ mod m3_tests {
                 disc_id: Uuid::nil(),
                 rip_generation: 2,
                 tracks: Some(vec![3]),
+                accuraterip: Vec::new(),
             }),
         };
         let v = serde_json::to_value(&msg).unwrap();
@@ -592,5 +610,36 @@ mod m3_tests {
         assert_eq!(serde_json::from_str::<AgentMessage>(&s).unwrap(), msg);
         let hb: Heartbeat = serde_json::from_value(json!({})).unwrap();
         assert!(!hb.paused_for_space);
+    }
+
+    #[test]
+    fn id3_tags_and_accuraterip_round_trip() {
+        let tags = Tags::Id3 {
+            version: Id3Version::V24,
+            frames: vec![
+                Id3Frame::Text {
+                    id: "TIT2".into(),
+                    values: vec!["a".into(), "b".into()],
+                },
+                Id3Frame::People {
+                    id: "TIPL".into(),
+                    people: vec![("arranger".into(), "x".into())],
+                },
+            ],
+        };
+        let v = serde_json::to_value(&tags).unwrap();
+        assert_eq!(v["container"], "id3");
+        assert_eq!(v["version"], "v2.4");
+        assert_eq!(v["frames"][0]["frame"], "text");
+        assert_eq!(serde_json::from_value::<Tags>(v).unwrap(), tags);
+
+        // The decision may come without AccurateRip data
+        let d: InsertDecision = serde_json::from_value(json!({"kind": "rip_as_new"})).unwrap();
+        assert_eq!(
+            d,
+            InsertDecision::RipAsNew {
+                accuraterip: Vec::new()
+            }
+        );
     }
 }

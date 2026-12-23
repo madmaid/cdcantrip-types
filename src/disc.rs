@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::DriveReport;
+use crate::{AccurateRipPressing, DriveReport};
 
 /// The TOC of a disc. Sector positions are LBAs (0 is the start of the program area; the MusicBrainz offset minus 150).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,6 +12,17 @@ pub struct Toc {
     pub last_track: u8,
     pub tracks: Vec<TocTrack>,
     /// Start of the lead-out, i.e. the end of the last track.
+    pub leadout_lba: u32,
+    /// The TOC as the drive reported it, when it differs from the fields above (a disc whose later
+    /// sessions hold data, such as CD-Extra: MusicBrainz leaves them out, CDDB and AccurateRip do not).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full: Option<FullToc>,
+}
+
+/// Every track of every session, and the lead-out of the last session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FullToc {
+    pub tracks: Vec<TocTrack>,
     pub leadout_lba: u32,
 }
 
@@ -40,7 +51,17 @@ impl Toc {
         end.checked_sub(self.tracks[i].start_lba)
     }
 
-    /// Number of the track being ripped.
+    /// Every track and the lead-out as the drive reported them (used by CDDB and AccurateRip).
+    #[must_use]
+    pub fn as_reported(&self) -> (&[TocTrack], u32) {
+        self.full
+            .as_ref()
+            .map_or((self.tracks.as_slice(), self.leadout_lba), |f| {
+                (f.tracks.as_slice(), f.leadout_lba)
+            })
+    }
+
+    /// Numbers of the audio tracks.
     pub fn audio_track_numbers(&self) -> impl Iterator<Item = u8> + '_ {
         self.tracks.iter().filter(|t| t.is_audio).map(|t| t.number)
     }
@@ -64,7 +85,12 @@ pub struct DiscInserted {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InsertDecision {
     /// Rip it as a new disc.
-    RipAsNew,
+    RipAsNew {
+        /// What AccurateRip holds about this disc (empty if it is off, unreachable or does not know
+        /// the disc). Used to detect the drive's offset before ripping.
+        #[serde(default)]
+        accuraterip: Vec<AccurateRipPressing>,
+    },
     /// It matched an existing disc. Wait for the user's choice (do not rip).
     Hold,
     /// Do nothing (eject the disc).
@@ -83,6 +109,9 @@ pub struct Rerip {
     /// Tracks to rip again. `None` means every track (the agent first deletes the disc's files).
     #[serde(default)]
     pub tracks: Option<Vec<u8>>,
+    /// As in [`InsertDecision::RipAsNew`].
+    #[serde(default)]
+    pub accuraterip: Vec<AccurateRipPressing>,
 }
 
 /// The current state of a drive ("Ripping progress" in cdcantrip's ui.md, "Home").
@@ -178,6 +207,7 @@ mod tests {
                 },
             ],
             leadout_lba: 2500,
+            full: None,
         };
         assert_eq!(toc.track_sectors(1), Some(1000));
         assert_eq!(toc.track_sectors(2), Some(1500));

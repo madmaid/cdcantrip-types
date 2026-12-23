@@ -22,6 +22,7 @@ pub enum Report {
     RipResumed(RipResumed),
     Discarded(Discarded),
     DiscAbandoned(DiscAbandoned),
+    OffsetDetected(OffsetDetected),
 }
 
 impl Report {
@@ -49,6 +50,7 @@ impl Report {
             Self::RipResumed(r) => format!("rip-resumed/{}/{}", r.disc_id, r.interruption),
             Self::Discarded(r) => format!("command/{}/discarded", r.command_id.0),
             Self::DiscAbandoned(r) => format!("abandoned/{}", r.disc_id),
+            Self::OffsetDetected(r) => format!("offset/{}/{}", r.disc_id, r.offset),
         })
     }
 }
@@ -90,6 +92,8 @@ pub struct TrackRipped {
     /// Number of track-level re-reads (not counting the first read).
     #[serde(default)]
     pub retry_count: u32,
+    /// AccurateRip CRCs (8 hex digits), corrected by the drive's offset. `None` if the offset is
+    /// unknown, AccurateRip is off, or the track failed.
     #[serde(default)]
     pub accuraterip_v1_crc: Option<String>,
     #[serde(default)]
@@ -147,6 +151,16 @@ pub struct Discarded {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscAbandoned {
     pub disc_id: Uuid,
+}
+
+/// The drive's AccurateRip offset was detected from a disc (accuraterip.md, "Detecting the drive offset").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OffsetDetected {
+    /// The disc it was detected from.
+    pub disc_id: Uuid,
+    pub drive: DriveReport,
+    /// Read offset correction in samples (as in the AccurateRip drive list).
+    pub offset: i32,
 }
 
 /// The encoding result of one track × format.

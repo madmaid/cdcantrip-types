@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::AccurateRipCheck;
+
 // Commands are few and short-lived, so boxing the large variant is not worth the noise
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,9 +43,11 @@ pub struct Place {
     pub disc_roots: Vec<DiscRoot>,
     /// Sidecar contents (the agent fills in `written_at` and the file list).
     pub sidecar: SidecarBase,
-    /// Artwork (M4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub artwork: Option<ArtworkRef>,
+    pub artwork: Option<Artwork>,
+    /// The outcome of the AccurateRip check, for the log. `None` if it was off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accuraterip: Option<AccurateRipCheck>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +67,56 @@ pub struct PlaceFile {
 pub enum Tags {
     /// FLAC. Multiple values are written by repeating the key. All existing comments are replaced.
     VorbisComment { fields: Vec<TagField> },
+    /// MP3, WAV and AIFF (in the latter two, an `ID3 ` chunk). Any existing tag is replaced.
+    Id3 {
+        version: Id3Version,
+        frames: Vec<Id3Frame>,
+    },
+    /// AIFF text chunks (`NAME`, `AUTH`, `(c) `, `ANNO`), in order. ASCII only. They cannot hold a picture.
+    AiffText { chunks: Vec<TagField> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Id3Version {
+    /// Written in UTF-16.
+    #[serde(rename = "v2.3")]
+    V23,
+    /// Written in UTF-8. Multiple values are separated by NUL.
+    #[serde(rename = "v2.4")]
+    V24,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "frame", rename_all = "snake_case")]
+pub enum Id3Frame {
+    /// A text frame (`T***`) other than `TXXX`. With v2.3 the server has already joined the values.
+    Text { id: String, values: Vec<String> },
+    /// `TXXX`.
+    UserText {
+        description: String,
+        values: Vec<String>,
+    },
+    /// `UFID`.
+    UniqueFileId { owner: String, identifier: String },
+    /// `COMM`.
+    Comment {
+        lang: String,
+        description: String,
+        text: String,
+    },
+    /// `USLT`.
+    Lyrics {
+        lang: String,
+        description: String,
+        text: String,
+    },
+    /// A URL frame (`W***`) other than `WXXX`.
+    Url { id: String, url: String },
+    /// People and what they did: `TIPL` / `TMCL` (v2.4) or `IPLS` (v2.3).
+    People {
+        id: String,
+        people: Vec<(String, String)>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +133,9 @@ pub struct DiscRoot {
     pub toc_name: String,
     pub log_name: String,
     pub sidecar_name: String,
+    /// File name of the cover image (`cover.jpg`). Used when [`Place::artwork`] is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artwork_name: Option<String>,
 }
 
 /// The part of the sidecar (`{disc_template}.cdcantrip.json`) that the server decides (disc-management.md).
@@ -122,7 +179,16 @@ pub struct SidecarFile {
     pub checksums: BTreeMap<String, String>,
 }
 
-/// The full-size artwork image. The agent fetches it over HTTP before acknowledging the command (artwork.md).
+/// The front cover (artwork.md, "Writing at placement").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Artwork {
+    /// Written as a file in each disc root.
+    pub cover: ArtworkRef,
+    /// Embedded in every track (smaller than the cover file).
+    pub embedded: ArtworkRef,
+}
+
+/// An artwork image on the server. The agent fetches it over HTTP before acknowledging the command (artwork.md).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtworkRef {
     /// Path relative to the server origin. Fetched with `Authorization: Bearer <agent token>`.
