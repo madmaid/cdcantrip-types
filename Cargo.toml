@@ -1,7 +1,11 @@
 [package]
-name = "cdcantrip-protocol"
-version = "0.6.0"
+name = "cdcantrip-types"
+version = "0.7.0"
 edition = "2024"
+description = "Message types shared by the server and the drive agent of cdcantrip, a CD ripper"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/madmaid/cdcantrip-types"
+publish = false
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

@@ -1,6 +1,6 @@
-# cdcantrip-protocol
+# cdcantrip-types
 
-The shared type library of the agent protocol of cdcantrip, a CD ripper. Both cdcantrip and cdcantripd depend on it. Keep its dependencies to about serde: no I/O, async runtime or framework.
+The message types shared by the server and the drive agent of cdcantrip, a CD ripper. Both cdcantrip and cdcantripd depend on it. Keep its dependencies to about serde: no I/O, async runtime or framework.
 
 ## Specification
 
@@ -14,6 +14,6 @@ Locally, the cdcantrip repository is expected at `../cdcantrip`.
 
 ## Language
 
-Write everything in this repository in English: code, comments, documentation, CI files, commit messages and pull requests. The repository may become public. Doc comments also appear in the OpenAPI schema of the server.
+Write everything in this repository in English: code, comments, documentation, CI files, commit messages and pull requests. The repository is public: do not write anything here that should stay private. Doc comments also appear in the OpenAPI schema of the server.
 
 This applies only to what is written into the repository. Conversation with the user follows the user's own language settings.
