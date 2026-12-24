@@ -24,7 +24,7 @@ pub use settings::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// The protocol version (matches the major version of cdcantrip-protocol).
+/// The protocol version (matches the major version of cdcantrip-types).
 pub const PROTOCOL_VERSION: u32 = 0;
 
 /// Default heartbeat interval of the agent (seconds). The actual value comes in [`Welcome`].

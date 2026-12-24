@@ -9,8 +9,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
-name = "cdcantrip-protocol"
-version = "0.6.0"
+name = "cdcantrip-types"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
