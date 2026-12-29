@@ -18,6 +18,10 @@ use crate::AccurateRipCheck;
 pub enum Command {
     /// Writing tags and placing the files on a storage target (storage.md, "Placement").
     Place(Place),
+    /// Change the metadata in files that are already placed (storage.md, "Changing the metadata
+    /// after placement"). Only sent to agents with [`crate::CAPABILITY_RETAG`]. Answered with
+    /// [`crate::Report::RetagFinished`] or [`crate::Report::RetagFailed`].
+    Retag(Retag),
     /// Stop processing the disc and delete its spool, pending directory and local state
     /// (ripping.md, "Cancelling a rip and deleting a disc"). Answered with [`crate::Report::Discarded`].
     Discard { disc_id: Uuid },
@@ -59,6 +63,37 @@ pub struct PlaceFile {
     /// Path relative to the storage target root.
     pub dest: String,
     pub tags: Tags,
+}
+
+/// Writes new tags into placed files, and renames them if their paths change. If a file is missing
+/// or belongs to another disc, or something is in the way, nothing is changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Retag {
+    pub disc_id: Uuid,
+    pub storage_target_id: Uuid,
+    pub files: Vec<RetagFile>,
+    pub disc_roots: Vec<RetagRoot>,
+    pub sidecar: SidecarBase,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetagFile {
+    pub track_number: u8,
+    pub format: String,
+    /// Where the file is now, relative to the storage target root.
+    pub path: String,
+    /// Where it goes. The same as `path` if it stays.
+    pub dest: String,
+    /// The picture in the file is kept: the server does not have it any more.
+    pub tags: Tags,
+}
+
+/// The files next to the tracks: found under the names in `from`, written under those in `to`.
+/// The contents of the TOC, the log and the cover stay as they are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetagRoot {
+    pub from: DiscRoot,
+    pub to: DiscRoot,
 }
 
 /// Tags to write: the server's conversion of the internal model into keys and values for each format (metadata.md, "Writing").

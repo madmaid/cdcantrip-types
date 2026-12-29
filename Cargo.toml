@@ -1,6 +1,6 @@
 [package]
 name = "cdcantrip-types"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 description = "Message types shared by the server and the drive agent of cdcantrip, a CD ripper"
 license = "MIT OR Apache-2.0"
