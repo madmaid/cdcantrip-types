@@ -18,6 +18,9 @@ pub enum Report {
     EncodeFinished(EncodeFinished),
     PlacementFinished(PlacementFinished),
     PlacementFailed(PlacementFailed),
+    RetagFinished(RetagFinished),
+    /// Nothing was changed, unless the reason is [`PlacementFailure::Unfinished`].
+    RetagFailed(PlacementFailed),
     RipInterrupted(RipInterrupted),
     RipResumed(RipResumed),
     Discarded(Discarded),
@@ -43,7 +46,10 @@ impl Report {
                 format!("encode-finished/{}/{}", r.disc_id, r.rip_generation)
             }
             Self::PlacementFinished(r) => format!("command/{}/finished", r.command_id.0),
-            Self::PlacementFailed(r) => format!("command/{}/failed", r.command_id.0),
+            Self::PlacementFailed(r) | Self::RetagFailed(r) => {
+                format!("command/{}/failed", r.command_id.0)
+            }
+            Self::RetagFinished(r) => format!("command/{}/finished", r.command_id.0),
             Self::RipInterrupted(r) => {
                 format!("rip-interrupted/{}/{}", r.disc_id, r.interruption)
             }
@@ -194,6 +200,14 @@ pub struct PlacementFinished {
     pub log: String,
 }
 
+/// The metadata in the placed files was changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetagFinished {
+    pub command_id: CommandId,
+    pub disc_id: Uuid,
+    pub files: Vec<PlacedFile>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlacedFile {
     pub track_number: u8,
@@ -219,10 +233,13 @@ pub enum PlacementFailure {
     Conflict { paths: Vec<String> },
     /// The agent does not have the storage target named in the command.
     UnknownStorageTarget,
-    /// Files in the pending directory are missing.
+    /// Files in the pending directory (or, for a retag, on the storage target) are missing.
     MissingSource { paths: Vec<String> },
     /// Writing tags failed.
     TagWrite { detail: String },
     /// An I/O error.
     Io { detail: String },
+    /// Only for a retag: it stopped while the new files were put in their places, so some are new
+    /// and some are old. The same content has to be sent again to finish it.
+    Unfinished { detail: String },
 }

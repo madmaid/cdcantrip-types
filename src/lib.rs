@@ -36,6 +36,9 @@ pub const OFFLINE_AFTER_MISSED_HEARTBEATS: u32 = 3;
 /// Upper limit of the reconnect delay (seconds). The delay starts at 1 second and doubles up to this limit.
 pub const MAX_RECONNECT_DELAY_SECS: u32 = 60;
 
+/// In [`Hello::capabilities`]: the agent knows [`Command::Retag`].
+pub const CAPABILITY_RETAG: &str = "retag";
+
 /// Path of the control channel (relative to the server origin). Authenticated with `Authorization: Bearer <agent token>`.
 pub const AGENT_WS_PATH: &str = "/api/agent/ws";
 
@@ -187,6 +190,10 @@ pub struct Hello {
     /// The current state of every drive.
     #[serde(default)]
     pub drive_states: Vec<DriveStateReport>,
+    /// What the agent can do beyond the first version of the protocol. The server does not send it
+    /// anything that is missing here.
+    #[serde(default)]
+    pub capabilities: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -292,6 +299,7 @@ mod tests {
             encoders: vec!["flac".into()],
             storage_targets: vec![],
             drive_states: vec![],
+            capabilities: vec![CAPABILITY_RETAG.into()],
         });
         let v = serde_json::to_value(&msg).unwrap();
         assert_eq!(
@@ -306,7 +314,8 @@ mod tests {
                 }],
                 "encoders": ["flac"],
                 "storage_targets": [],
-                "drive_states": []
+                "drive_states": [],
+                "capabilities": ["retag"]
             })
         );
         assert_eq!(serde_json::from_value::<AgentMessage>(v).unwrap(), msg);
@@ -449,6 +458,55 @@ mod m1_tests {
             "vorbis_comment"
         );
         assert_eq!(serde_json::from_value::<ServerMessage>(v).unwrap(), msg);
+    }
+
+    #[test]
+    fn retag_round_trip() {
+        let root = |dir: &str| DiscRoot {
+            dir: dir.into(),
+            toc_name: "A.toc".into(),
+            log_name: "A.log".into(),
+            sidecar_name: "A.cdcantrip.json".into(),
+            artwork_name: Some("cover.jpg".into()),
+        };
+        let msg = ServerMessage::Command {
+            id: CommandId(Uuid::nil()),
+            command: Command::Retag(Retag {
+                disc_id: Uuid::nil(),
+                storage_target_id: Uuid::nil(),
+                files: vec![RetagFile {
+                    track_number: 1,
+                    format: "flac".into(),
+                    path: "A/B/01 - T.flac".into(),
+                    dest: "A/C/01 - T.flac".into(),
+                    tags: Tags::VorbisComment { fields: vec![] },
+                }],
+                disc_roots: vec![RetagRoot {
+                    from: root("A/B"),
+                    to: root("A/C"),
+                }],
+                sidecar: SidecarBase {
+                    schema_version: 1,
+                    created_by: "cdcantrip 0.1.0".into(),
+                    disc_id: Uuid::nil(),
+                    mb_disc_id: None,
+                    disc: Default::default(),
+                    tracks: vec![],
+                },
+            }),
+        };
+        let v = serde_json::to_value(&msg).unwrap();
+        assert_eq!(v["command"]["kind"], "retag");
+        assert_eq!(serde_json::from_value::<ServerMessage>(v).unwrap(), msg);
+        let report = Report::RetagFinished(RetagFinished {
+            command_id: CommandId(Uuid::nil()),
+            disc_id: Uuid::nil(),
+            files: vec![],
+        });
+        assert_eq!(
+            report.key().0,
+            "command/00000000-0000-0000-0000-000000000000/finished"
+        );
     }
 
     #[test]
