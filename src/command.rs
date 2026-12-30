@@ -22,6 +22,10 @@ pub enum Command {
     /// after placement"). Only sent to agents with [`crate::CAPABILITY_RETAG`]. Answered with
     /// [`crate::Report::RetagFinished`] or [`crate::Report::RetagFailed`].
     Retag(Retag),
+    /// Put a new rip in the place of files that are already placed (ripping.md, "Ripping a placed
+    /// disc again"). Only sent to agents with [`crate::CAPABILITY_REPLACE`]. Answered with
+    /// [`crate::Report::PlacementFinished`] or [`crate::Report::PlacementFailed`].
+    Replace(Replace),
     /// Stop processing the disc and delete its spool, pending directory and local state
     /// (ripping.md, "Cancelling a rip and deleting a disc"). Answered with [`crate::Report::Discarded`].
     Discard { disc_id: Uuid },
@@ -94,6 +98,39 @@ pub struct RetagFile {
 pub struct RetagRoot {
     pub from: DiscRoot,
     pub to: DiscRoot,
+}
+
+/// Replaces the placed files of a disc with those of a new rip. If an old file is missing or belongs
+/// to another disc, or something is in the way, nothing is changed.
+///
+/// The new rip was made under a UUID of its own (`rip_id`), so that the agent treats it like any
+/// other rip until now. What is written (tags, sidecar, log) carries `disc_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Replace {
+    /// The placed disc.
+    pub disc_id: Uuid,
+    /// The disc UUID of the new rip, whose files are in the pending directory.
+    pub rip_id: Uuid,
+    pub storage_target_id: Uuid,
+    /// The new files.
+    pub files: Vec<PlaceFile>,
+    pub disc_roots: Vec<DiscRoot>,
+    /// The files placed now. Those that no new file replaces are deleted at the end.
+    pub old_files: Vec<OldFile>,
+    /// The files next to the old tracks. The cover, like the pictures in the tracks, is carried
+    /// over: the server does not have it any more.
+    pub old_roots: Vec<DiscRoot>,
+    pub sidecar: SidecarBase,
+    /// The outcome of the AccurateRip check of the new rip, for the log. `None` if it was off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accuraterip: Option<AccurateRipCheck>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OldFile {
+    pub track_number: u8,
+    /// Path relative to the storage target root.
+    pub path: String,
 }
 
 /// Tags to write: the server's conversion of the internal model into keys and values for each format (metadata.md, "Writing").

@@ -190,7 +190,7 @@ pub struct EncodeFinished {
     pub result: StageResult,
 }
 
-/// Placement finished.
+/// Placement finished, or the placed files were replaced.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlacementFinished {
     pub command_id: CommandId,
@@ -218,7 +218,8 @@ pub struct PlacedFile {
     pub sha256: String,
 }
 
-/// Placement failed.
+/// Placement failed. When placed files were to be replaced, they are unchanged unless the reason is
+/// [`PlacementFailure::Unfinished`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlacementFailed {
     pub command_id: CommandId,
@@ -256,7 +257,8 @@ pub enum PlacementFailure {
     Conflict { paths: Vec<String> },
     /// The agent does not have the storage target named in the command.
     UnknownStorageTarget,
-    /// Files in the pending directory (or, for a retag, on the storage target) are missing.
+    /// Files in the pending directory (or, for a retag or a replacement, on the storage target) are
+    /// missing.
     MissingSource { paths: Vec<String> },
     /// Writing tags failed.
     TagWrite {
@@ -272,7 +274,7 @@ pub enum PlacementFailure {
         #[serde(default)]
         detail: String,
     },
-    /// Only for a retag: it stopped while the new files were put in their places, so some are new
+    /// Only for a retag or a replacement: it stopped while the new files were put in their places, so some are new
     /// and some are old. The same content has to be sent again to finish it.
     Unfinished {
         #[serde(default)]
