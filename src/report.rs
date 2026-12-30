@@ -226,6 +226,29 @@ pub struct PlacementFailed {
     pub reason: PlacementFailure,
 }
 
+/// The kind of an error. The text of the operating system or of a command is a `detail`, which is
+/// sent only if the user allowed it: it can contain paths of the agent's machine. An empty `detail`
+/// is still written, because servers up to 0.8 need the field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureCause {
+    /// No space is left, or a quota is used up.
+    NoSpace,
+    PermissionDenied,
+    ReadOnly,
+    NotFound,
+    /// The drive or the file is used by something else.
+    Busy,
+    /// A device or a server does not answer.
+    NotResponding,
+    /// The device reported an error, or refused what it was asked.
+    Device,
+    /// Anything else, also a cause added in a later version.
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PlacementFailure {
@@ -236,10 +259,38 @@ pub enum PlacementFailure {
     /// Files in the pending directory (or, for a retag, on the storage target) are missing.
     MissingSource { paths: Vec<String> },
     /// Writing tags failed.
-    TagWrite { detail: String },
+    TagWrite {
+        #[serde(default)]
+        cause: FailureCause,
+        #[serde(default)]
+        detail: String,
+    },
     /// An I/O error.
-    Io { detail: String },
+    Io {
+        #[serde(default)]
+        cause: FailureCause,
+        #[serde(default)]
+        detail: String,
+    },
     /// Only for a retag: it stopped while the new files were put in their places, so some are new
     /// and some are old. The same content has to be sent again to finish it.
-    Unfinished { detail: String },
+    Unfinished {
+        #[serde(default)]
+        cause: FailureCause,
+        #[serde(default)]
+        detail: String,
+    },
+}
+
+impl PlacementFailure {
+    /// Removes the text of the error.
+    pub fn clear_detail(&mut self) {
+        match self {
+            Self::TagWrite { detail, .. }
+            | Self::Io { detail, .. }
+            | Self::Unfinished { detail, .. } => detail.clear(),
+            // Paths within the storage target or the pending directory, which the server knows
+            Self::Conflict { .. } | Self::MissingSource { .. } | Self::UnknownStorageTarget => {}
+        }
+    }
 }

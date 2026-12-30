@@ -84,13 +84,33 @@ pub enum AgentMessage {
     EjectResult {
         drive: DriveReport,
         ok: bool,
-        #[serde(default)]
+        /// Why it failed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<FailureCause>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         detail: String,
     },
     /// Directories found by a scan, in batches.
     ScanDirs(ScanDirs),
     /// A scan ended. Results of a scan are not resent: if the connection drops, scan again.
     ScanFinished(ScanFinished),
+}
+
+impl AgentMessage {
+    /// Removes the text of errors, and keeps their kinds.
+    #[must_use]
+    pub fn without_details(mut self) -> Self {
+        match &mut self {
+            Self::EjectResult { detail, .. } | Self::ScanFinished(ScanFinished { detail, .. }) => {
+                detail.clear();
+            }
+            Self::Report {
+                report: Report::PlacementFailed(r) | Report::RetagFailed(r),
+            } => r.reason.clear_detail(),
+            _ => {}
+        }
+        self
+    }
 }
 
 /// Server → agent.
@@ -322,6 +342,44 @@ mod tests {
     }
 
     #[test]
+    fn details_can_be_removed() {
+        let failed = |detail: &str| AgentMessage::Report {
+            report: Report::PlacementFailed(PlacementFailed {
+                command_id: CommandId(Uuid::nil()),
+                disc_id: Uuid::nil(),
+                reason: PlacementFailure::Io {
+                    cause: FailureCause::NoSpace,
+                    detail: detail.into(),
+                },
+            }),
+        };
+        assert_eq!(failed("copy /home/x: full").without_details(), failed(""));
+        let v = serde_json::to_value(failed("")).unwrap();
+        assert_eq!(
+            v["report"]["reason"],
+            json!({"kind": "io", "cause": "no_space", "detail": ""})
+        );
+    }
+
+    #[test]
+    fn failures_of_older_agents_have_an_unknown_cause() {
+        let reason: PlacementFailure =
+            serde_json::from_value(json!({"kind": "io", "detail": "text"})).unwrap();
+        assert_eq!(
+            reason,
+            PlacementFailure::Io {
+                cause: FailureCause::Other,
+                detail: "text".into()
+            }
+        );
+        // They sent the text itself, which is dropped
+        let scan: ScanFinished =
+            serde_json::from_value(json!({"scan_id": Uuid::nil(), "error": "read /home/x"}))
+                .unwrap();
+        assert_eq!(scan.error, Some(FailureCause::Other));
+    }
+
+    #[test]
     fn unknown_fields_are_ignored() {
         let msg: AgentMessage = serde_json::from_value(json!({
             "type": "heartbeat",
@@ -528,6 +586,7 @@ mod m1_tests {
             tag_concurrency: 1,
             interrupted_rip_default_action: InterruptedRipAction::Prompt,
             drive_offsets: vec![],
+            send_error_details: false,
         });
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["formats"][0]["encoder"]["encoder"], "flac");

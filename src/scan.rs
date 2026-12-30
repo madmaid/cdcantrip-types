@@ -4,6 +4,8 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::FailureCause;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanDirs {
     pub scan_id: Uuid,
@@ -52,5 +54,7 @@ pub struct ScanFinished {
     pub scan_id: Uuid,
     /// Why the scan stopped, if it did not reach the end.
     #[serde(default)]
-    pub error: Option<String>,
+    pub error: Option<FailureCause>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
 }

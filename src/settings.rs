@@ -23,6 +23,10 @@ pub struct RipSettings {
     /// AccurateRip offset per drive (only those already determined).
     #[serde(default)]
     pub drive_offsets: Vec<DriveOffset>,
+    /// Whether the user allowed sending the text of errors (security.md, "What is sent, and
+    /// consent"). Without it, call [`crate::AgentMessage::without_details`] on what is sent.
+    #[serde(default)]
+    pub send_error_details: bool,
 }
 
 /// One output format. The server decides the identifier and extension (encoder-settings.md, "Format identifiers").
