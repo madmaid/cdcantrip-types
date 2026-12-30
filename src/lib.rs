@@ -39,6 +39,9 @@ pub const MAX_RECONNECT_DELAY_SECS: u32 = 60;
 /// In [`Hello::capabilities`]: the agent knows [`Command::Retag`].
 pub const CAPABILITY_RETAG: &str = "retag";
 
+/// In [`Hello::capabilities`]: the agent knows [`Command::Replace`].
+pub const CAPABILITY_REPLACE: &str = "replace";
+
 /// Path of the control channel (relative to the server origin). Authenticated with `Authorization: Bearer <agent token>`.
 pub const AGENT_WS_PATH: &str = "/api/agent/ws";
 
@@ -565,6 +568,50 @@ mod m1_tests {
             report.key().0,
             "command/00000000-0000-0000-0000-000000000000/finished"
         );
+    }
+
+    #[test]
+    fn replace_round_trip() {
+        let root = DiscRoot {
+            dir: "A/B".into(),
+            toc_name: "A.toc".into(),
+            log_name: "A.log".into(),
+            sidecar_name: "A.cdcantrip.json".into(),
+            artwork_name: Some("cover.jpg".into()),
+        };
+        let msg = ServerMessage::Command {
+            id: CommandId(Uuid::nil()),
+            command: Command::Replace(Replace {
+                disc_id: Uuid::nil(),
+                rip_id: Uuid::max(),
+                storage_target_id: Uuid::nil(),
+                files: vec![PlaceFile {
+                    track_number: 1,
+                    format: "flac".into(),
+                    source: "r/01.flac".into(),
+                    dest: "A/B/01 - T.flac".into(),
+                    tags: Tags::VorbisComment { fields: vec![] },
+                }],
+                disc_roots: vec![root.clone()],
+                old_files: vec![OldFile {
+                    track_number: 1,
+                    path: "A/B/01 - T.mp3".into(),
+                }],
+                old_roots: vec![root],
+                sidecar: SidecarBase {
+                    schema_version: 1,
+                    created_by: "cdcantrip 0.1.0".into(),
+                    disc_id: Uuid::nil(),
+                    mb_disc_id: None,
+                    disc: Default::default(),
+                    tracks: vec![],
+                },
+                accuraterip: None,
+            }),
+        };
+        let v = serde_json::to_value(&msg).unwrap();
+        assert_eq!(v["command"]["kind"], "replace");
+        assert_eq!(serde_json::from_value::<ServerMessage>(v).unwrap(), msg);
     }
 
     #[test]
